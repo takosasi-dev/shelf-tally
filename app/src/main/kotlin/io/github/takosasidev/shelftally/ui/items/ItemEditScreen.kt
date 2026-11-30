@@ -39,7 +39,7 @@ import io.github.takosasidev.shelftally.ui.components.groupShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -68,6 +68,7 @@ import io.github.takosasidev.shelftally.core.model.Category
 import io.github.takosasidev.shelftally.core.model.Item
 import io.github.takosasidev.shelftally.data.PhotoStore
 import io.github.takosasidev.shelftally.ui.ShelfViewModel
+import io.github.takosasidev.shelftally.ui.components.DialogConfirmButton
 import io.github.takosasidev.shelftally.ui.components.ItemIconLabels
 import io.github.takosasidev.shelftally.ui.components.ItemIcons
 import io.github.takosasidev.shelftally.ui.components.ItemThumb
@@ -320,12 +321,12 @@ private fun EditForm(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                DialogConfirmButton("決定", onClick = {
                     pickerState.selectedDateMillis?.let { millis ->
                         expiryText = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
                     }
                     showDatePicker = false
-                }) { Text("決定") }
+                })
             },
             dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("キャンセル") } },
         ) { DatePicker(state = pickerState) }
@@ -365,7 +366,7 @@ private fun SuggestField(
             },
             label = { Text(label) },
             singleLine = true,
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth(),
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).fillMaxWidth(),
         )
         ExposedDropdownMenu(expanded = expanded && shown.isNotEmpty(), onDismissRequest = { expanded = false }) {
             shown.forEach { suggestion ->
@@ -392,7 +393,7 @@ private fun <T> PickField(label: String, text: String, options: List<Pair<T, Str
             readOnly = true,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (value, optionText) ->

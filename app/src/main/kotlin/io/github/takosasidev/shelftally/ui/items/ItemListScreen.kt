@@ -59,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +96,6 @@ import io.github.takosasidev.shelftally.core.calc.Stock
 import io.github.takosasidev.shelftally.core.calc.StockLevel
 import io.github.takosasidev.shelftally.core.model.Category
 import io.github.takosasidev.shelftally.core.model.ChangeType
-import io.github.takosasidev.shelftally.core.model.ConsumptionLog
 import io.github.takosasidev.shelftally.core.model.Item
 import io.github.takosasidev.shelftally.core.model.ViewMode
 import io.github.takosasidev.shelftally.ui.ShelfViewModel
@@ -111,11 +111,18 @@ import io.github.takosasidev.shelftally.ui.theme.categoryTones
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** 一覧の 1 行に要る物をまとめた形。行の Composable の引数を減らす。 */
-private class RowData(
+/**
+ * 一覧の 1 行に要る物をまとめた形。行の Composable の引数を減らす。
+ * 予測・残量の割合・残量の文はここで 1 回だけ求める(どれも履歴をたどるので、描くたびに出さない)。
+ * 値で比べられるようにして、1 品目の数を変えたときにほかの行の描き直しを飛ばす。
+ */
+@Immutable
+private data class RowData(
     val item: Item,
     val category: Category?,
-    val logs: List<ConsumptionLog>,
+    val ratio: Float,
+    /** [stockText] の文(「残り 2 個(満タン 3 個の 67%)」)。 */
+    val stockLabel: String,
     val expiry: ExpiryStatus,
     /** 予測が出せるときだけ入る。一覧では「データ不足」を毎行に出さない(詳細の画面で出す)。 */
     val forecast: String?,
@@ -144,7 +151,9 @@ fun ItemListScreen(vm: ShelfViewModel, onOpen: (Long) -> Unit, onAdd: () -> Unit
     val today by vm.today.collectAsStateWithLifecycle()
     val zone = remember { ZoneId.systemDefault() }
     val categoryById = remember(categories) { categories.associateBy { it.id } }
-    val lowCount = allItems.count { !it.isArchived && Stock.isLow(it) }
+    val lowCount = remember(allItems) { allItems.count { !it.isArchived && Stock.isLow(it) } }
+    val activeCount = remember(allItems) { allItems.count { !it.isArchived } }
+    val locations = remember(allItems) { ItemFilter.locations(allItems) }
 
     // 個数の単位は 1 つずつ。量り売りの単位は幅を決められないので、量を入力させる
     val onStep: (Item, ChangeType) -> Unit = { item, type ->
@@ -159,7 +168,8 @@ fun ItemListScreen(vm: ShelfViewModel, onOpen: (Long) -> Unit, onAdd: () -> Unit
             RowData(
                 item = item,
                 category = categoryById[item.categoryId],
-                logs = logs,
+                ratio = Stock.ratio(item, logs),
+                stockLabel = stockText(item, logs),
                 expiry = Expiry.status(item.expiryDate, today, leadDays),
                 forecast = if (result is ForecastResult.Days && item.currentQuantity > 0.0) Forecast.label(result, item.currentQuantity) else null,
             )
@@ -167,7 +177,6 @@ fun ItemListScreen(vm: ShelfViewModel, onOpen: (Long) -> Unit, onAdd: () -> Unit
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val activeCount = allItems.count { !it.isArchived }
     Scaffold(
         // 検索中は普通のバーなので、縮む動きをつながない(つなぐと最初のスワイプが見えない縮みに取られる)
         modifier = if (searching) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -230,14 +239,15 @@ fun ItemListScreen(vm: ShelfViewModel, onOpen: (Long) -> Unit, onAdd: () -> Unit
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onAdd,
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                // material3 1.5 alpha の ExtendedFAB は text を読み上げから外すので、ボタンの名前は icon に持たせる
+                icon = { Icon(Icons.Filled.Add, contentDescription = "品目を追加") },
                 text = { Text("品目を追加") },
             )
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             NotificationBanner()
-            FilterRow(query, lowCount, categories, ItemFilter.locations(allItems)) { vm.query.value = it }
+            FilterRow(query, lowCount, categories, locations) { vm.query.value = it }
 
             when {
                 // 並び替えだけを変えた状態は「絞り込んでいない」と数える
@@ -437,7 +447,7 @@ private fun ItemRow(row: RowData, today: LocalDate, shape: Shape, onOpen: () -> 
                 Column(Modifier.weight(1f).padding(start = 14.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(row.item.name, style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Tags(row)
-                    StockBar(row.item, row.logs, Modifier.padding(vertical = 4.dp))
+                    StockBar(row.item, row.ratio, Modifier.padding(vertical = 4.dp))
                     StatusLines(row, today)
                 }
                 StepButton(Icons.Filled.Remove, "減らす", enabled = row.item.currentQuantity > 0.0) { onStep(ChangeType.CONSUME) }
@@ -455,7 +465,7 @@ private fun ItemCell(row: RowData, today: LocalDate, onOpen: () -> Unit, onStep:
         ItemThumb(row.item, row.category, 120.dp, Modifier.padding(6.dp).fillMaxWidth().aspectRatio(1.3f), reqPx = 256, corner = 18.dp)
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(row.item.name, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            StockBar(row.item, row.logs)
+            StockBar(row.item, row.ratio)
             StatusLines(row, today)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 StepButton(Icons.Filled.Remove, "減らす", enabled = row.item.currentQuantity > 0.0) { onStep(ChangeType.CONSUME) }
@@ -505,7 +515,7 @@ private fun Tags(row: RowData) {
 @Composable
 private fun StatusLines(row: RowData, today: LocalDate) {
     Text(
-        stockText(row.item, row.logs),
+        row.stockLabel,
         style = MaterialTheme.typography.bodySmall,
         color = if (Stock.level(row.item) == StockLevel.OUT) MaterialTheme.colorScheme.error else Color.Unspecified,
     )

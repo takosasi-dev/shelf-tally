@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.Lifecycle
@@ -160,8 +161,8 @@ private fun AppShell(vm: ShelfViewModel, navController: NavHostController) {
     val items by vm.items.collectAsStateWithLifecycle()
     val shopping by vm.shopping.collectAsStateWithLifecycle()
     // FR-03 のアプリの中のバッジ: 少ない品目の数と、まだ買っていない行の数
-    val lowCount = items.count { !it.isArchived && Stock.isLow(it) }
-    val toBuy = shopping.count { !it.isChecked }
+    val lowCount = remember(items) { items.count { !it.isArchived && Stock.isLow(it) } }
+    val toBuy = remember(shopping) { shopping.count { !it.isChecked } }
 
     // 期限の表示の「今日」を、アプリに戻るたびと画面を移るたびに読み直す(日をまたいでも開いた日のままにしない)。
     // 鍵の currentRoute が変わると見張りを付け直し、前面にいればすぐ ON_RESUME が届く

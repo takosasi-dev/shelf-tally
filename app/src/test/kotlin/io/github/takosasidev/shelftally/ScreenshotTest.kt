@@ -2,19 +2,31 @@ package io.github.takosasidev.shelftally
 
 import android.app.Application
 import android.content.ComponentName
+import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.takosasidev.shelftally.core.model.AppSettings
+import io.github.takosasidev.shelftally.core.model.Category
 import io.github.takosasidev.shelftally.core.model.ChangeType
 import io.github.takosasidev.shelftally.core.model.ConsumptionLog
 import io.github.takosasidev.shelftally.core.model.DarkModeMode
@@ -24,6 +36,11 @@ import io.github.takosasidev.shelftally.core.model.ViewMode
 import io.github.takosasidev.shelftally.data.ShelfRepository
 import io.github.takosasidev.shelftally.ui.ShelfViewModel
 import io.github.takosasidev.shelftally.ui.category.CategoryScreen
+import io.github.takosasidev.shelftally.ui.category.EditDialog
+import io.github.takosasidev.shelftally.ui.components.AmountDialog
+import io.github.takosasidev.shelftally.ui.components.ConfirmDialog
+import io.github.takosasidev.shelftally.ui.scan.ScanLayout
+import io.github.takosasidev.shelftally.ui.shopping.CompleteDialog
 import io.github.takosasidev.shelftally.ui.items.ItemDetailScreen
 import io.github.takosasidev.shelftally.ui.items.ItemEditScreen
 import io.github.takosasidev.shelftally.ui.settings.BackupScreen
@@ -121,6 +138,7 @@ class ScreenshotTest {
         paper
     }
 
+    @OptIn(ExperimentalRoborazziApi::class)
     @Test
     fun 画面を撮る() {
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -130,6 +148,10 @@ class ScreenshotTest {
         // Robolectric では Room の最初の結果が届くのに時間がかかるので、買い物リストは最初から読み始めておく
         vm.viewModelScope.launch { vm.shopping.collect {} }
         val list: @Composable () -> Unit = { ItemListScreen(vm, {}, {}, {}) }
+        // カメラは Robolectric で動かないので、カメラの代わりに暗い面を敷いて、上に重ねる物だけを見る
+        val fakeCamera: @Composable (Modifier) -> Unit = { m ->
+            Box(m.background(Brush.verticalGradient(listOf(Color(0xFF4A4F4C), Color(0xFF2A2D2B), Color(0xFF5A5650)))))
+        }
         val screens = mapOf<String, @Composable () -> Unit>(
             "items" to list,
             "grid" to list,
@@ -140,6 +162,35 @@ class ScreenshotTest {
             "edit" to { ItemEditScreen(vm, firstId, "", {}, {}) },
             "categories" to { CategoryScreen(vm, {}) },
             "backup" to { BackupScreen(vm, {}) },
+            "scan" to { ScanLayout(granted = true, slow = true, onBack = {}, onManual = {}, animateLine = false, camera = fakeCamera) },
+            "scan-denied" to { ScanLayout(granted = false, slow = false, onBack = {}, onManual = {}, camera = fakeCamera) },
+            // ダイアログは別の窓に出るので、画面全体(captureScreenRoboImage)で撮る
+            "dialog-delete" to {
+                ItemDetailScreen(vm, firstId, {}, {})
+                ConfirmDialog(
+                    title = "「トイレットペーパー」を削除しますか",
+                    body = "この品目の履歴(24 件)と、買い物リストの行も一緒に消えます。元に戻せません。残しておきたいときは「アーカイブ」を使ってください。",
+                    confirmLabel = "削除する",
+                    onConfirm = {},
+                    onDismiss = {},
+                )
+            },
+            "dialog-amount" to {
+                list()
+                AmountDialog("キャットフード を補充した量", "袋", withPrice = true, initialAmount = "3", onConfirm = { _, _ -> }, onDismiss = {})
+            },
+            "dialog-complete" to {
+                ShoppingScreen(vm)
+                val entries by vm.shopping.collectAsState()
+                val items by vm.items.collectAsState()
+                val logs by vm.logsByItem.collectAsState()
+                // 撮るために、在庫の品目の行を全部チェックした形で渡す
+                CompleteDialog(entries, items.associateBy { it.id }, logs, onConfirm = {}, onDismiss = {})
+            },
+            "dialog-category" to {
+                CategoryScreen(vm, {})
+                EditDialog(Category(id = 1, name = "日用品", colorArgb = 0xFF3F51B5.toInt(), sortOrder = 0), onSave = {}, onDismiss = {})
+            },
         )
         val teal = 0xFF00796B.toInt()
         var dark by mutableStateOf(false)
@@ -159,21 +210,38 @@ class ScreenshotTest {
             }
         }
         fun shoot(file: String) {
+            val dialog = file.startsWith("dialog")
             // Room は別のスレッドで読むので、その画面が使う物が届くまで待つ
             runCatching {
                 compose.waitUntil(20_000) {
-                    vm.items.value.isNotEmpty() && (!file.startsWith("shopping") || vm.shopping.value.isNotEmpty())
+                    vm.items.value.isNotEmpty() &&
+                        (!(file.startsWith("shopping") || file.startsWith("dialog-complete")) || vm.shopping.value.isNotEmpty())
                 }
             }.onFailure { println("SHOT $file: 届かない items=${vm.items.value.size} shopping=${vm.shopping.value.size}") }
             compose.mainClock.advanceTimeBy(1_000) // 残量バーなどの動きを終わらせる
-            compose.waitForIdle()
-            compose.onRoot().captureRoboImage("build/outputs/roborazzi/$file.png")
+            // 入力欄のあるダイアログは、Robolectric では最初の欄にフォーカスが入り、カーソルの点滅でいつまでも
+            // 「落ち着かない」(waitForIdle が 60 秒で失敗する)。ダイアログは時計を進め、窓の描画(メインスレッドに
+            // 溜まった今すぐの仕事)だけを片付けてから撮る。片付けないと 1 つ前の画面のダイアログが写る
+            if (dialog) {
+                repeat(3) {
+                    compose.mainClock.advanceTimeBy(200)
+                    shadowOf(Looper.getMainLooper()).idle()
+                }
+            } else {
+                compose.waitForIdle()
+            }
+            val path = "build/outputs/roborazzi/$file.png"
+            if (dialog) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)
         }
+        val fabNames = mapOf("items" to "品目を追加", "categories" to "カテゴリを追加")
         for (n in screens.keys) for (d in listOf(false, true)) {
             vm.viewMode.value = if (n == "grid") ViewMode.GRID else ViewMode.LIST
             dark = d
             name = n
             shoot("$n-${if (d) "dark" else "light"}")
+            // 右下の大きなボタンは、読み上げで名前を持つ押せる要素になっていること
+            // (material3 1.5 alpha の ExtendedFAB は表示の文字を読み上げから外すため。撮らない回もこの確かめは走る)
+            fabNames[n]?.let { compose.onNode(hasClickAction() and hasContentDescription(it)).assertExists() }
             // 縦に長い画面は、下まで送った所も撮る
             if (n == "detail" || n == "settings" || n == "edit" || n == "backup") {
                 repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }

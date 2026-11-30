@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -68,6 +67,7 @@ import io.github.takosasidev.shelftally.core.model.ConsumptionLog
 import io.github.takosasidev.shelftally.core.model.Item
 import io.github.takosasidev.shelftally.ui.ShelfViewModel
 import io.github.takosasidev.shelftally.ui.components.AmountDialog
+import io.github.takosasidev.shelftally.ui.components.ConfirmDialog
 import io.github.takosasidev.shelftally.ui.components.ItemThumb
 import io.github.takosasidev.shelftally.ui.components.StepButton
 import io.github.takosasidev.shelftally.ui.components.StockBar
@@ -182,19 +182,17 @@ fun ItemDetailScreen(vm: ShelfViewModel, itemId: Long, onBack: () -> Unit, onEdi
     }
 
     if (confirmDelete && item != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("「${item.name}」を削除しますか") },
+        ConfirmDialog(
+            title = "「${item.name}」を削除しますか",
             // FR-27: 履歴も一緒に消えることをはっきり書く
-            text = { Text("この品目の履歴(${logs.size} 件)と、買い物リストの行も一緒に消えます。元に戻せません。残しておきたいときは「アーカイブ」を使ってください。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    vm.act { deleteItem(item.id) }
-                    onBack()
-                }) { Text("削除する", color = MaterialTheme.colorScheme.error) }
+            body = "この品目の履歴(${logs.size} 件)と、買い物リストの行も一緒に消えます。元に戻せません。残しておきたいときは「アーカイブ」を使ってください。",
+            confirmLabel = "削除する",
+            onConfirm = {
+                confirmDelete = false
+                vm.act { deleteItem(item.id) }
+                onBack()
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("キャンセル") } },
+            onDismiss = { confirmDelete = false },
         )
     }
 }
@@ -212,6 +210,8 @@ private fun DetailBody(
     onAmount: (ChangeType) -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
+    val ratio = remember(item, logs) { Stock.ratio(item, logs) }
+    val label = remember(item, logs) { stockText(item, logs) }
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -229,10 +229,10 @@ private fun DetailBody(
                     style = MaterialTheme.typography.displaySmallEmphasized,
                     color = stockColor(Stock.level(item)),
                 )
-                Text(stockText(item, logs), style = MaterialTheme.typography.bodyMedium)
+                Text(label, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        StockBar(item, logs)
+        StockBar(item, ratio)
         Text(
             "${Format.quantity(item.lowStockThreshold, item.unit)} 以下になるとお知らせします。" +
                 "満タンは、これまでで一番多かった残量です(それがお知らせの量以下なら、お知らせの量の 3 倍)。",

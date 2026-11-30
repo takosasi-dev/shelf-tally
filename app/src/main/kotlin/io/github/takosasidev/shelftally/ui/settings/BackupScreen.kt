@@ -55,6 +55,8 @@ import io.github.takosasidev.shelftally.core.backup.BackupContent
 import io.github.takosasidev.shelftally.data.backup.BackupManager
 import io.github.takosasidev.shelftally.data.backup.BackupReadResult
 import io.github.takosasidev.shelftally.ui.ShelfViewModel
+import io.github.takosasidev.shelftally.ui.components.ConfirmDialog
+import io.github.takosasidev.shelftally.ui.components.DialogConfirmButton
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -266,38 +268,34 @@ fun BackupScreen(vm: ShelfViewModel, onBack: () -> Unit) {
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 },
-                confirmButton = { TextButton(enabled = input.isNotEmpty() && !busy, onClick = { read(current.uri, input) }) { Text("読み込む") } },
+                confirmButton = { DialogConfirmButton("読み込む", enabled = input.isNotEmpty() && !busy, onClick = { read(current.uri, input) }) },
                 dismissButton = { TextButton(onClick = { stage = null }) { Text("キャンセル") } },
             )
         }
 
         is ImportStage.Confirm -> {
             val c = current.content
-            AlertDialog(
-                onDismissRequest = { stage = null },
-                title = { Text("今のデータを入れ替えますか") },
-                text = {
-                    Text(
-                        "バックアップの中身: 品目 ${c.items.size} 件、カテゴリ ${c.categories.size} 件、履歴 ${c.logs.size} 件、" +
-                            "買い物リスト ${c.shopping.size} 件、写真 ${c.photoCount} 枚" +
-                            (c.exportedAt?.let { "(${StampFmt.format(it)} に書き出し)" } ?: "") +
-                            "。\n\n今このアプリにあるデータは全部消えて、元に戻せません。",
-                    )
+            ConfirmDialog(
+                title = "今のデータを入れ替えますか",
+                body = "バックアップの中身: 品目 ${c.items.size} 件、カテゴリ ${c.categories.size} 件、履歴 ${c.logs.size} 件、" +
+                    "買い物リスト ${c.shopping.size} 件、写真 ${c.photoCount} 枚" +
+                    (c.exportedAt?.let { "(${StampFmt.format(it)} に書き出し)" } ?: "") +
+                    "。\n\n今このアプリにあるデータは全部消えて、元に戻せません。",
+                confirmLabel = "入れ替える",
+                enabled = !busy,
+                onConfirm = {
+                    busy = true
+                    scope.launch {
+                        val result = runCatching { BackupManager.restore(context, c) }
+                        busy = false
+                        stage = null
+                        snackbar.showSnackbar(if (result.isSuccess) "復元しました" else "復元に失敗しました。データは元のままです: ${result.exceptionOrNull()?.message}")
+                    }
                 },
-                confirmButton = {
-                    TextButton(enabled = !busy, onClick = {
-                        busy = true
-                        scope.launch {
-                            val result = runCatching { BackupManager.restore(context, c) }
-                            busy = false
-                            stage = null
-                            snackbar.showSnackbar(if (result.isSuccess) "復元しました" else "復元に失敗しました。データは元のままです: ${result.exceptionOrNull()?.message}")
-                        }
-                    }) { Text("入れ替える", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = { TextButton(onClick = { stage = null }) { Text("キャンセル") } },
+                onDismiss = { stage = null },
             )
         }
 

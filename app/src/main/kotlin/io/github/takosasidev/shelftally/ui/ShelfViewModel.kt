@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -32,17 +33,21 @@ import java.time.LocalDate
  */
 class ShelfViewModel(val repo: ShelfRepository) : ViewModel() {
 
+    // 行の形への写し替え(全件)は画面のスレッドでしない
     private fun <T> Flow<T>.state(initial: T): StateFlow<T> =
-        stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
+        flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
     val items: StateFlow<List<Item>> = repo.items.state(emptyList())
     val categories: StateFlow<List<Category>> = repo.categories.state(emptyList())
     val shopping: StateFlow<List<ShoppingListEntry>> = repo.shopping.state(emptyList())
     val logs: StateFlow<List<ConsumptionLog>> = repo.logs.state(emptyList())
 
-    /** 品目ごとの履歴(新しい順)。残量バーと予測が使う。 */
+    /**
+     * 品目ごとの履歴(新しい順)。残量バーと予測が使う。
+     * [logs] から作る(repo.logs をもう一度読むと、Room の見張りと全件の読み直しが 2 重になる)。
+     */
     val logsByItem: StateFlow<Map<Long, List<ConsumptionLog>>> =
-        repo.logs.map { all -> all.groupBy { it.itemId } }.flowOn(Dispatchers.Default).state(emptyMap())
+        logs.map { all -> all.groupBy { it.itemId } }.state(emptyMap())
 
     /** null は「まだ読めていない」。アプリロックの有無が分かるまで、中身を出さないために区別する。 */
     val settings: StateFlow<AppSettings?> = repo.settings.map<AppSettings, AppSettings?> { it }.state(null)
@@ -64,10 +69,11 @@ class ShelfViewModel(val repo: ShelfRepository) : ViewModel() {
         _today.value = LocalDate.now()
     }
 
+    /** [items] と [settings] から作る(同じ表を 2 重に見張らない)。設定が届くまでは出さない(前と同じ)。 */
     val visibleItems: StateFlow<List<Item>> =
-        combine(repo.items, query, repo.settings, _today) { all, q, s, day ->
+        combine(items, query, settings.filterNotNull(), _today) { all, q, s, day ->
             ItemFilter.apply(all, q, day, s.expiryAlertLeadDays)
-        }.flowOn(Dispatchers.Default).state(emptyList())
+        }.state(emptyList())
 
     /** 結果を待たない書き込み。画面は `vm.act { changeQuantity(...) }` のように呼ぶ。 */
     fun act(block: suspend ShelfRepository.() -> Unit) {

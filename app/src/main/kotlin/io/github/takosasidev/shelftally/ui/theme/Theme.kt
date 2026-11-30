@@ -54,7 +54,8 @@ fun onColor(background: Color): Color = if (background.luminance() > 0.4f) Color
 
 private val FallbackLight = lightColorScheme()
 private val FallbackDark = darkColorScheme()
-private const val DefaultSeed = 0xFF00796B.toInt()
+/** 色を選んでいないときの種の色(ティール)。ウィジェットも同じ色にする。 */
+internal const val DefaultSeed = 0xFF00796B.toInt()
 
 /**
  * カテゴリの色を「淡い地」と「濃い前景(アイコン・文字)」の組にする。濃いベタ塗りより落ち着いて見え、
@@ -104,7 +105,7 @@ fun ShelfTallyTheme(settings: AppSettings, content: @Composable () -> Unit) {
  * (混ぜないと標準の紫がかった灰色が残り、カードが沈んで見える)。
  * shortcut: 色相を保った正式なトーンの計算はしない。そろえたくなったら material-color-utilities を足す
  */
-private fun schemeFromSeed(seed: Color, dark: Boolean): ColorScheme {
+internal fun schemeFromSeed(seed: Color, dark: Boolean): ColorScheme {
     val base = if (dark) Color(0xFF101414) else Color.White
     fun tint(f: Float) = lerp(base, seed, f)
     return if (dark) {

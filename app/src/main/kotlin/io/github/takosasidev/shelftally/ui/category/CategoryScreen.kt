@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.takosasidev.shelftally.core.model.Category
 import io.github.takosasidev.shelftally.ui.ShelfViewModel
+import io.github.takosasidev.shelftally.ui.components.ConfirmDialog
+import io.github.takosasidev.shelftally.ui.components.DialogConfirmButton
 import io.github.takosasidev.shelftally.ui.components.EmptyState
 import io.github.takosasidev.shelftally.ui.components.groupShape
 import io.github.takosasidev.shelftally.ui.theme.ThemeColorChoices
@@ -66,6 +68,8 @@ fun CategoryScreen(vm: ShelfViewModel, onBack: () -> Unit) {
     val items by vm.items.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Category?>(null) }
     var deleting by remember { mutableStateOf<Category?>(null) }
+    // 行ごとに全品目を数え直さない
+    val countByCategory = remember(items) { items.groupingBy { it.categoryId }.eachCount() }
 
     Scaffold(
         topBar = {
@@ -79,7 +83,8 @@ fun CategoryScreen(vm: ShelfViewModel, onBack: () -> Unit) {
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { editing = Category(name = "", colorArgb = ThemeColorChoices.first().second.toArgb(), sortOrder = 0) },
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                // material3 1.5 alpha の ExtendedFAB は text を読み上げから外すので、ボタンの名前は icon に持たせる
+                icon = { Icon(Icons.Filled.Add, contentDescription = "カテゴリを追加") },
                 text = { Text("カテゴリを追加") },
             )
         },
@@ -108,7 +113,7 @@ fun CategoryScreen(vm: ShelfViewModel, onBack: () -> Unit) {
                             Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
                                 Text(category.name, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "${items.count { it.categoryId == category.id }} 件の品目",
+                                    "${countByCategory[category.id] ?: 0} 件の品目",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -140,27 +145,23 @@ fun CategoryScreen(vm: ShelfViewModel, onBack: () -> Unit) {
     }
 
     deleting?.let { target ->
-        val count = items.count { it.categoryId == target.id }
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("「${target.name}」を削除しますか") },
-            // 品目が属しているときは、中止するか、未分類に移して消すかを選ばせる
-            text = {
-                Text(if (count > 0) "このカテゴリには $count 件の品目があります。削除すると、その品目は「未分類」に移ります(品目は消えません)。" else "このカテゴリに品目はありません。")
+        val count = countByCategory[target.id] ?: 0
+        // 品目が属しているときは、中止するか、未分類に移して消すかを選ばせる
+        ConfirmDialog(
+            title = "「${target.name}」を削除しますか",
+            body = if (count > 0) "このカテゴリには $count 件の品目があります。削除すると、その品目は「未分類」に移ります(品目は消えません)。" else "このカテゴリに品目はありません。",
+            confirmLabel = if (count > 0) "未分類に移して削除" else "削除",
+            onConfirm = {
+                vm.act { deleteCategory(target.id) }
+                deleting = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.act { deleteCategory(target.id) }
-                    deleting = null
-                }) { Text(if (count > 0) "未分類に移して削除" else "削除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("中止") } },
+            onDismiss = { deleting = null },
         )
     }
 }
 
 @Composable
-private fun EditDialog(original: Category, onSave: (Category) -> Unit, onDismiss: () -> Unit) {
+internal fun EditDialog(original: Category, onSave: (Category) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(original.name) }
     var color by remember { mutableStateOf(original.colorArgb) }
     AlertDialog(
@@ -168,14 +169,19 @@ private fun EditDialog(original: Category, onSave: (Category) -> Unit, onDismiss
         title = { Text(if (original.id == 0L) "カテゴリを追加" else "カテゴリを編集") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名前") }, singleLine = true)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名前") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("色", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ColorChoices(selected = color, onPick = { color = it })
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = { onSave(original.copy(name = name.trim(), colorArgb = color)) }) {
-                Text("保存")
-            }
+            DialogConfirmButton("保存", enabled = name.isNotBlank(), onClick = { onSave(original.copy(name = name.trim(), colorArgb = color)) })
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )

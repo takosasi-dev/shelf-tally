@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CleaningServices
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Soap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -35,6 +37,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,8 +58,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.takosasidev.shelftally.core.calc.Format
@@ -127,14 +132,15 @@ fun groupShape(index: Int, count: Int): Shape {
 /**
  * 残量バー。長さと色の変わり目を動かす(閾値を下回った瞬間が目に入るように)。
  * 色だけに頼らないよう、呼ぶ側で [stockText] の数と割合も並べる。
+ * [ratio] は `Stock.ratio`。履歴を並べ替えて出すので、呼ぶ側で 1 回だけ求めて渡す。
  */
 @Composable
-fun StockBar(item: Item, logs: List<ConsumptionLog>, modifier: Modifier = Modifier) {
-    val ratio by animateFloatAsState(Stock.ratio(item, logs), tween(400), label = "stockRatio")
+fun StockBar(item: Item, ratio: Float, modifier: Modifier = Modifier) {
+    val shown by animateFloatAsState(ratio, tween(400), label = "stockRatio")
     val color by animateColorAsState(stockColor(Stock.level(item)), tween(400), label = "stockColor")
     // 隙間と右端の点(M3 の既定)は消す。行ごとに点だけ浮いて見えるため
     LinearProgressIndicator(
-        progress = { ratio },
+        progress = { shown },
         color = color,
         trackColor = MaterialTheme.colorScheme.secondaryContainer,
         gapSize = 0.dp,
@@ -143,7 +149,10 @@ fun StockBar(item: Item, logs: List<ConsumptionLog>, modifier: Modifier = Modifi
     )
 }
 
-/** 「残り 2 個(満タン 3 個の 67%)」「在庫切れ」。文は :core で作る(テストできるように)。 */
+/**
+ * 「残り 2 個(満タン 3 個の 67%)」「在庫切れ」。文は :core で作る(テストできるように)。
+ * 満タンの見積もりに履歴をたどるので、一覧では行のデータを作るときに 1 回だけ呼ぶ。
+ */
 fun stockText(item: Item, logs: List<ConsumptionLog>): String = Stock.label(item, logs)
 
 /**
@@ -177,6 +186,7 @@ fun AmountDialog(
     var amountText by remember { mutableStateOf(initialAmount) }
     var priceText by remember { mutableStateOf("") }
     val amount = Format.parseQuantity(amountText)?.takeIf { it > 0.0 }
+    val confirm = { amount?.let { onConfirm(it, priceText.toIntOrNull()) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -188,7 +198,12 @@ fun AmountDialog(
                     label = { Text("量($unit)") },
                     singleLine = true,
                     isError = amountText.isNotBlank() && amount == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = if (withPrice) ImeAction.Next else ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { confirm() }),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 if (withPrice) {
                     OutlinedTextField(
@@ -196,18 +211,58 @@ fun AmountDialog(
                         onValueChange = { priceText = it.filter(Char::isDigit).take(8) },
                         label = { Text("払った金額(円・任意)") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { confirm() }),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
         },
-        confirmButton = {
-            TextButton(enabled = amount != null, onClick = { amount?.let { onConfirm(it, priceText.toIntOrNull()) } }) {
-                Text("決定")
-            }
-        },
+        confirmButton = { DialogConfirmButton("決定", onClick = { confirm() }, enabled = amount != null) },
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
+}
+
+/**
+ * ダイアログの決定のボタン。取り消し(TextButton)より強く見せるため塗りのボタンにする。
+ * 消す・入れ替えるなど戻せない操作は [destructive] で危険の色にする。
+ */
+@Composable
+fun DialogConfirmButton(text: String, onClick: () -> Unit, enabled: Boolean = true, destructive: Boolean = false) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = if (destructive) {
+            ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+        } else {
+            ButtonDefaults.buttonColors()
+        },
+    ) { Text(text) }
+}
+
+/** 「〜を削除しますか」の形の確かめ。削除・入れ替えのように戻せない操作に使う。 */
+@Composable
+fun ConfirmDialog(title: String, body: String, confirmLabel: String, onConfirm: () -> Unit, onDismiss: () -> Unit, enabled: Boolean = true) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = { DialogConfirmButton(confirmLabel, onClick = onConfirm, enabled = enabled, destructive = true) },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+    )
+}
+
+/** ダイアログの中で選ぶ行。押せる所を面で見せ、まとまりの形([shape])で並べる。 */
+@Composable
+fun DialogPickRow(title: String, note: String?, shape: Shape, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (note != null) {
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 /** 何も無い画面で、次にすることを促す。 */

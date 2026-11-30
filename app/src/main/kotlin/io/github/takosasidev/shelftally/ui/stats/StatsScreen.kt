@@ -59,10 +59,8 @@ private const val CONSUMPTION_DAYS = 30L
  */
 @Composable
 fun StatsScreen(vm: ShelfViewModel) {
+    // 中身の集計は StatsBody が読む。ここは空かどうかだけを見る(品目やカテゴリが変わっても外枠を描き直さない)
     val logs by vm.logs.collectAsStateWithLifecycle()
-    val items by vm.items.collectAsStateWithLifecycle()
-    val categories by vm.categories.collectAsStateWithLifecycle()
-    val zone = remember { ZoneId.systemDefault() }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(

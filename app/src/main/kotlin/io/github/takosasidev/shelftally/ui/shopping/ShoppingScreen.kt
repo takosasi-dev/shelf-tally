@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -75,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.takosasidev.shelftally.core.calc.Format
@@ -85,6 +85,8 @@ import io.github.takosasidev.shelftally.core.model.Item
 import io.github.takosasidev.shelftally.core.model.ShoppingListEntry
 import io.github.takosasidev.shelftally.data.Purchase
 import io.github.takosasidev.shelftally.ui.ShelfViewModel
+import io.github.takosasidev.shelftally.ui.components.DialogConfirmButton
+import io.github.takosasidev.shelftally.ui.components.DialogPickRow
 import io.github.takosasidev.shelftally.ui.components.EmptyState
 import io.github.takosasidev.shelftally.ui.components.groupShape
 import kotlinx.coroutines.launch
@@ -107,7 +109,7 @@ fun ShoppingScreen(vm: ShelfViewModel) {
     var pickingItem by remember { mutableStateOf(false) }
     var completing by remember { mutableStateOf(false) }
     val itemById = remember(items) { items.associateBy { it.id } }
-    val checked = entries.filter { it.isChecked }
+    val checked = remember(entries) { entries.filter { it.isChecked } }
 
     val addFree = {
         val label = newLabel
@@ -220,17 +222,18 @@ fun ShoppingScreen(vm: ShelfViewModel) {
                 if (candidates.isEmpty()) {
                     Text("追加できる品目がありません(登録した品目は全部リストに入っています)。")
                 } else {
-                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                        items(candidates, key = { it.id }) { item ->
-                            Text(
-                                "${item.name}(残り ${Format.quantity(item.currentQuantity, item.unit)})",
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    scope.launch {
-                                        // 同じ品目の行が既にあれば足されない(重複させない)
-                                        if (!vm.repo.addItemToShopping(item)) snackbar.showSnackbar("買い物リストに既にあります")
-                                    }
-                                }.padding(vertical = 14.dp),
-                            )
+                    LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        itemsIndexed(candidates, key = { _, it -> it.id }) { index, item ->
+                            DialogPickRow(
+                                title = item.name,
+                                note = "残り ${Format.quantity(item.currentQuantity, item.unit)}",
+                                shape = groupShape(index, candidates.size),
+                            ) {
+                                scope.launch {
+                                    // 同じ品目の行が既にあれば足されない(重複させない)
+                                    if (!vm.repo.addItemToShopping(item)) snackbar.showSnackbar("買い物リストに既にあります")
+                                }
+                            }
                         }
                     }
                 }
@@ -313,7 +316,7 @@ private fun EntryRow(entry: ShoppingListEntry, item: Item?, shape: Shape, onTogg
  * 量を空にした品目は、在庫を変えずにリストから消すだけ。
  */
 @Composable
-private fun CompleteDialog(
+internal fun CompleteDialog(
     checked: List<ShoppingListEntry>,
     itemById: Map<Long, Item>,
     logsByItem: Map<Long, List<ConsumptionLog>>,
@@ -333,48 +336,71 @@ private fun CompleteDialog(
         onDismissRequest = onDismiss,
         title = { Text("購入完了") },
         text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 item {
                     Text(
                         "買った量を在庫に足し、チェックした行をリストから消します。" +
                             if (others > 0) "在庫に無い買い物($others 件)は、リストから消すだけです。" else "",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 9.dp),
                     )
                 }
-                items(stocked, key = { it.id }) { item ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("${item.name}(今 ${Format.quantity(item.currentQuantity, item.unit)})", style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = amounts[item.id].orEmpty(),
-                                onValueChange = { amounts[item.id] = it },
-                                label = { Text("足す量(${item.unit})") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                value = prices[item.id].orEmpty(),
-                                onValueChange = { prices[item.id] = it.filter(Char::isDigit).take(8) },
-                                label = { Text("金額(円)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f),
-                            )
+                // 品目ごとの欄を 1 枚の面に載せ、どの欄がどの品目の物かを見分けやすくする
+                itemsIndexed(stocked, key = { _, it -> it.id }) { index, item ->
+                    Surface(
+                        shape = groupShape(index, stocked.size),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    item.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "今 ${Format.quantity(item.currentQuantity, item.unit)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = amounts[item.id].orEmpty(),
+                                    onValueChange = { amounts[item.id] = it },
+                                    label = { Text("足す量(${item.unit})") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = prices[item.id].orEmpty(),
+                                    onValueChange = { prices[item.id] = it.filter(Char::isDigit).take(8) },
+                                    label = { Text("金額(円)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            DialogConfirmButton("在庫に反映", onClick = {
                 onConfirm(
                     stocked.mapNotNull { item ->
                         val amount = Format.parseQuantity(amounts[item.id].orEmpty())?.takeIf { it > 0.0 } ?: return@mapNotNull null
                         Purchase(item.id, amount, prices[item.id]?.toIntOrNull())
                     },
                 )
-            }) { Text("在庫に反映") }
+            })
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )

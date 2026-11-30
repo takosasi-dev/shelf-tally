@@ -189,8 +189,19 @@ class ShelfRepository private constructor(context: Context) {
 
     // ---- 設定 --------------------------------------------------------------
 
-    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = db.withTransaction {
-        settingsDao.upsert(transform(settingsOnce()).toEntity())
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val (before, after) = db.withTransaction {
+            val before = settingsOnce()
+            val after = transform(before)
+            settingsDao.upsert(after.toEntity())
+            before to after
+        }
+        // ウィジェットはアプリの配色に合わせて描くので、色やダークモードを変えたときだけ描き直す
+        if (before.themeColorMode != after.themeColorMode || before.manualThemeColor != after.manualThemeColor ||
+            before.darkModeMode != after.darkModeMode
+        ) {
+            LowStockWidget.refresh(appContext)
+        }
     }
 
     // ---- バックアップ ------------------------------------------------------
